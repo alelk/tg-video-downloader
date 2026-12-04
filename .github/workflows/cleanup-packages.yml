@@ -3,10 +3,17 @@ name: Cleanup Old Package Versions
 # Manual cleanup of old pre-release, optionally old release, and optionally unreferenced untagged
 # GHCR container package versions for this repository. By default stable release tags are never
 # deleted; set `min_releases_to_keep` (>= 1) to keep only the N newest releases and delete the rest.
+# The images are published as separate packages (`<repo>-server`, `<repo>-webapp`, see
+# docker-publish.yml), so every listed package is cleaned independently.
 # Always run with `dry_run: true` first to inspect what would be removed.
 on:
   workflow_dispatch:
     inputs:
+      package_names:
+        description: "Имена GHCR-пакетов через запятую. Пусто — <repo>-server и <repo>-webapp"
+        required: false
+        default: ""
+        type: string
       min_versions_to_keep:
         description: "Количество последних пререлизных версий, которые нужно оставить"
         required: true
@@ -51,6 +58,7 @@ jobs:
       - name: Delete old GHCR container package versions
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
+          PACKAGE_NAMES: ${{ inputs.package_names }}
           MIN_TO_KEEP: ${{ inputs.min_versions_to_keep }}
           MIN_RELEASES_TO_KEEP: ${{ inputs.min_releases_to_keep }}
           IGNORE_PATTERN: ${{ inputs.ignore_versions }}
@@ -61,7 +69,11 @@ jobs:
           github-token: ${{ secrets.PACKAGES_PAT || secrets.GITHUB_TOKEN }}
           script: |
             const owner = context.repo.owner;
-            const pkgName = context.repo.repo.toLowerCase();
+            const repoName = context.repo.repo.toLowerCase();
+            const packageNamesInput = (process.env.PACKAGE_NAMES || '').trim();
+            const pkgNames = packageNamesInput
+              ? packageNamesInput.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)
+              : [`${repoName}-server`, `${repoName}-webapp`];
             const minToKeep = Number(process.env.MIN_TO_KEEP);
             const minReleasesInput = (process.env.MIN_RELEASES_TO_KEEP || '').trim();
             const pruneReleases = minReleasesInput !== '';
@@ -70,6 +82,11 @@ jobs:
             const deleteUntagged = process.env.DELETE_UNTAGGED === 'true';
             const dryRun = process.env.DRY_RUN !== 'false';
             const registryToken = process.env.REGISTRY_TOKEN;
+
+            if (pkgNames.length === 0) {
+              core.setFailed(`package_names must contain at least one package name, got: ${packageNamesInput}`);
+              return;
+            }
 
             if (!Number.isInteger(minToKeep) || minToKeep < 0) {
               core.setFailed(`min_versions_to_keep must be a non-negative integer, got: ${process.env.MIN_TO_KEEP}`);
@@ -83,9 +100,18 @@ jobs:
 
             const ignoreRegex = ignoreInput ? new RegExp(ignoreInput) : null;
             const isPreReleaseTag = (tag) => /-(rc|alpha|beta|snapshot)[.\d]/i.test(tag);
+            // Image variants of one release (`v1.2.3`, `v1.2.3-intel`, `1.2.3`, ...) are separate package versions
+            // but ONE release: they share a key (version without leading `v` and without variant suffix).
+            const releaseKeyOf = (tags) => {
+              for (const t of tags) {
+                const m = t.match(/^v?(\d+\.\d+\.\d+(?:-(?:rc|alpha|beta|snapshot)[.\w]*?)?)(?:-intel)?$/i);
+                if (m) return m[1].toLowerCase();
+              }
+              return tags[0].toLowerCase().replace(/-intel$/, '');
+            };
 
             console.log('='.repeat(60));
-            console.log(`Package          : ghcr.io/${owner.toLowerCase()}/${pkgName}`);
+            console.log(`Packages         : ${pkgNames.map((p) => `ghcr.io/${owner.toLowerCase()}/${p}`).join(', ')}`);
             console.log(`Min keep (pre)   : ${minToKeep}`);
             console.log(`Min keep (release): ${pruneReleases ? minReleasesToKeep : '(all releases kept)'}`);
             console.log(`Ignore pattern   : ${ignoreInput || '(none)'}`);
@@ -94,42 +120,54 @@ jobs:
             console.log('='.repeat(60));
 
             // ── GitHub Packages API helpers ─────────────────────────────
-            let isOrg = false;
+            // A real version always has a numeric `id` and a `name` (digest); anything else is not a version.
+            const isVersion = (v) => v && typeof v === 'object' && v.id !== undefined && typeof v.name === 'string';
 
-            async function listVersions() {
+            async function listVersions(pkgName) {
+              const base = { package_type: 'container', package_name: pkgName, per_page: 100 };
+              let result;
+              let isOrg = false;
               try {
-                return await github.paginate(
+                result = await github.paginate(
                   github.rest.packages.getAllPackageVersionsForPackageOwnedByUser,
-                  { username: owner, package_type: 'container', package_name: pkgName, per_page: 100 }
+                  { username: owner, ...base }
                 );
               } catch (userErr) {
                 isOrg = true;
                 try {
-                  return await github.paginate(
+                  result = await github.paginate(
                     github.rest.packages.getAllPackageVersionsForAPackageOwnedByOrg,
-                    { org: owner, package_type: 'container', package_name: pkgName, per_page: 100 }
+                    { org: owner, ...base }
                   );
                 } catch (orgErr) {
                   throw new Error(
-                    `Failed to list versions for ${owner}/${pkgName} (user: ${userErr.message}; org: ${orgErr.message})`
+                    `Failed to list versions for ${owner}/${pkgName}: package not found or no access ` +
+                    `(user: ${userErr.message}; org: ${orgErr.message})`
                   );
                 }
               }
+              if (!Array.isArray(result) || !result.every(isVersion)) {
+                throw new Error(
+                  `Unexpected response while listing versions for ${owner}/${pkgName}: ` +
+                  `package not found or token has no access (${JSON.stringify(result)?.slice(0, 200)})`
+                );
+              }
+              return { versions: result, isOrg };
             }
 
-            async function deleteVersion(versionId, label) {
-              if (isOrg) {
+            async function deleteVersion(pkg, versionId, label) {
+              if (pkg.isOrg) {
                 await github.rest.packages.deletePackageVersionForOrg({
                   org: owner,
                   package_type: 'container',
-                  package_name: pkgName,
+                  package_name: pkg.name,
                   package_version_id: versionId,
                 });
               } else {
                 await github.rest.packages.deletePackageVersionForUser({
                   username: owner,
                   package_type: 'container',
-                  package_name: pkgName,
+                  package_name: pkg.name,
                   package_version_id: versionId,
                 });
               }
@@ -137,7 +175,7 @@ jobs:
             }
 
             // ── GHCR Registry v2 helpers (multi-arch child protection) ──
-            async function getGhcrBearerToken() {
+            async function getGhcrBearerToken(pkgName) {
               const repoPath = `${owner.toLowerCase()}/${pkgName}`;
               const url = `https://ghcr.io/token?service=ghcr.io&scope=repository:${encodeURIComponent(repoPath)}:pull`;
               const basic = Buffer.from(`${context.actor}:${registryToken}`).toString('base64');
@@ -154,7 +192,7 @@ jobs:
               return body.token;
             }
 
-            async function fetchChildDigests(bearerToken, digest) {
+            async function fetchChildDigests(pkgName, bearerToken, digest) {
               const repoPath = `${owner.toLowerCase()}/${pkgName}`;
               const url = `https://ghcr.io/v2/${repoPath}/manifests/${digest}`;
               const res = await fetch(url, {
@@ -178,122 +216,148 @@ jobs:
               return manifest.manifests.map((m) => m.digest).filter(Boolean);
             }
 
-            // ── Main ────────────────────────────────────────────────────
-            const versions = await listVersions();
-            // newest first
-            versions.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+            // ── Per-package cleanup ─────────────────────────────────────
+            // Returns how many versions were planned for deletion and how many were actually deleted.
+            async function cleanupPackage(pkgName) {
+              console.log(`\n${'#'.repeat(60)}\nPackage: ghcr.io/${owner.toLowerCase()}/${pkgName}\n${'#'.repeat(60)}`);
 
-            const taggedVersions = [];
-            const untaggedVersions = [];
-            for (const v of versions) {
-              const tags = v.metadata?.container?.tags ?? [];
-              if (tags.length > 0) {
-                taggedVersions.push(v);
-              } else {
-                untaggedVersions.push(v);
+              const { versions, isOrg } = await listVersions(pkgName);
+              const pkg = { name: pkgName, isOrg };
+              // newest first
+              versions.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+
+              const taggedVersions = [];
+              const untaggedVersions = [];
+              for (const v of versions) {
+                const tags = v.metadata?.container?.tags ?? [];
+                if (tags.length > 0) {
+                  taggedVersions.push(v);
+                } else {
+                  untaggedVersions.push(v);
+                }
               }
-            }
 
-            console.log(
-              `\nFound ${versions.length} version(s): ${taggedVersions.length} tagged, ${untaggedVersions.length} untagged.\n`
-            );
+              console.log(
+                `\nFound ${versions.length} version(s): ${taggedVersions.length} tagged, ${untaggedVersions.length} untagged.\n`
+              );
 
-            // Classify tagged versions:
-            // - Any version with at least one stable (non-prerelease) tag is a release. Releases are always
-            //   kept unless `min_releases_to_keep` is set: then ignored ones + newest N are kept, the rest deleted.
-            // - Among pure pre-release versions, keep ignored ones + newest `minToKeep`, delete the rest.
-            let keptReleases = 0;
-            let keptPreReleases = 0;
-            const keptTagged = [];
-            const taggedToDelete = [];
+              // Classify tagged versions:
+              // - Any version with at least one stable (non-prerelease) tag is a release. Releases are always
+              //   kept unless `min_releases_to_keep` is set: then ignored ones + all variants of the newest N
+              //   distinct releases are kept, the rest deleted.
+              // - Among pure pre-release versions, keep ignored ones + newest `minToKeep`, delete the rest.
+              const keptReleaseKeys = new Set();
+              let keptPreReleases = 0;
+              const keptTagged = [];
+              const taggedToDelete = [];
 
-            for (const v of taggedVersions) {
-              const tags = v.metadata.container.tags;
-              const ignored = ignoreRegex ? tags.some((t) => ignoreRegex.test(t)) : false;
-              const hasStableTag = tags.some((t) => !isPreReleaseTag(t));
-              if (hasStableTag) {
-                if (!pruneReleases || ignored || keptReleases < minReleasesToKeep) {
-                  if (!ignored) keptReleases++;
+              for (const v of taggedVersions) {
+                const tags = v.metadata.container.tags;
+                const ignored = ignoreRegex ? tags.some((t) => ignoreRegex.test(t)) : false;
+                const hasStableTag = tags.some((t) => !isPreReleaseTag(t));
+                if (hasStableTag) {
+                  const key = releaseKeyOf(tags);
+                  if (!pruneReleases || ignored || keptReleaseKeys.has(key) || keptReleaseKeys.size < minReleasesToKeep) {
+                    if (!ignored) keptReleaseKeys.add(key);
+                    keptTagged.push(v);
+                  } else {
+                    taggedToDelete.push(v);
+                  }
+                  continue;
+                }
+                if (ignored || keptPreReleases < minToKeep) {
+                  if (!ignored) keptPreReleases++;
                   keptTagged.push(v);
                 } else {
                   taggedToDelete.push(v);
                 }
-                continue;
               }
-              if (ignored || keptPreReleases < minToKeep) {
-                if (!ignored) keptPreReleases++;
-                keptTagged.push(v);
-              } else {
-                taggedToDelete.push(v);
+
+              // Classify untagged versions (fail-closed if any kept manifest cannot be inspected).
+              let untaggedToDelete = [];
+              let untaggedSkippedReason = null;
+
+              if (deleteUntagged && untaggedVersions.length > 0) {
+                try {
+                  const bearerToken = await getGhcrBearerToken(pkgName);
+                  const referencedDigests = new Set();
+                  for (const v of keptTagged) {
+                    const children = await fetchChildDigests(pkgName, bearerToken, v.name);
+                    for (const d of children) {
+                      referencedDigests.add(d);
+                    }
+                  }
+                  console.log(
+                    `Protected ${referencedDigests.size} child manifest digest(s) referenced by ${keptTagged.length} kept tagged version(s).`
+                  );
+                  untaggedToDelete = untaggedVersions.filter((v) => !referencedDigests.has(v.name));
+                } catch (err) {
+                  untaggedSkippedReason = err.message;
+                  core.warning(
+                    `Skipping untagged cleanup of ${pkgName} (fail-closed) because kept manifests could not be verified: ${err.message}`
+                  );
+                }
               }
-            }
 
-            // Classify untagged versions (fail-closed if any kept manifest cannot be inspected).
-            let untaggedToDelete = [];
-            let untaggedSkippedReason = null;
+              // Report plan
+              console.log(`\nTagged versions (releases/pre-releases) to delete: ${taggedToDelete.length}`);
+              for (const v of taggedToDelete) {
+                console.log(`    [${v.metadata.container.tags.join(', ')}]  ${v.name}  created: ${v.created_at}`);
+              }
 
-            if (deleteUntagged && untaggedVersions.length > 0) {
-              try {
-                const bearerToken = await getGhcrBearerToken();
-                const referencedDigests = new Set();
-                for (const v of keptTagged) {
-                  const children = await fetchChildDigests(bearerToken, v.name);
-                  for (const d of children) {
-                    referencedDigests.add(d);
+              if (deleteUntagged) {
+                if (untaggedSkippedReason) {
+                  console.log(`\nUntagged versions: skipped (${untaggedSkippedReason})`);
+                } else {
+                  console.log(`\nUnreferenced untagged versions to delete: ${untaggedToDelete.length}`);
+                  for (const v of untaggedToDelete) {
+                    console.log(`    (untagged)  ${v.name}  created: ${v.created_at}`);
                   }
                 }
-                console.log(
-                  `Protected ${referencedDigests.size} child manifest digest(s) referenced by ${keptTagged.length} kept tagged version(s).`
-                );
-                untaggedToDelete = untaggedVersions.filter((v) => !referencedDigests.has(v.name));
-              } catch (err) {
-                untaggedSkippedReason = err.message;
-                core.warning(
-                  `Skipping untagged cleanup (fail-closed) because kept manifests could not be verified: ${err.message}`
-                );
               }
-            }
 
-            // Report plan
-            console.log(`\nTagged versions (releases/pre-releases) to delete: ${taggedToDelete.length}`);
-            for (const v of taggedToDelete) {
-              console.log(`    [${v.metadata.container.tags.join(', ')}]  ${v.name}  created: ${v.created_at}`);
-            }
+              // Delete tagged versions FIRST, then unreferenced untagged child manifests.
+              const planned = taggedToDelete.length + untaggedToDelete.length;
+              let deleted = 0;
 
-            if (deleteUntagged) {
-              if (untaggedSkippedReason) {
-                console.log(`\nUntagged versions: skipped (${untaggedSkippedReason})`);
-              } else {
-                console.log(`\nUnreferenced untagged versions to delete: ${untaggedToDelete.length}`);
+              if (!dryRun && planned > 0) {
+                console.log('\nDeleting...');
+                for (const v of taggedToDelete) {
+                  const label = `[${v.metadata.container.tags.join(', ')}] (${v.name})`;
+                  try {
+                    await deleteVersion(pkg, v.id, label);
+                    deleted++;
+                  } catch (err) {
+                    console.error(`    ✗ FAILED to delete ${label}: ${err.message}`);
+                  }
+                }
                 for (const v of untaggedToDelete) {
-                  console.log(`    (untagged)  ${v.name}  created: ${v.created_at}`);
+                  const label = `(untagged) ${v.name}`;
+                  try {
+                    await deleteVersion(pkg, v.id, label);
+                    deleted++;
+                  } catch (err) {
+                    console.error(`    ✗ FAILED to delete ${label}: ${err.message}`);
+                  }
                 }
               }
+
+              return { planned, deleted };
             }
 
-            // Delete tagged versions FIRST, then unreferenced untagged child manifests.
-            const totalToDelete = taggedToDelete.length + untaggedToDelete.length;
+            // ── Main ────────────────────────────────────────────────────
+            let totalToDelete = 0;
             let totalDeleted = 0;
+            const failedPackages = [];
 
-            if (!dryRun && totalToDelete > 0) {
-              console.log('\nDeleting...');
-              for (const v of taggedToDelete) {
-                const label = `[${v.metadata.container.tags.join(', ')}] (${v.name})`;
-                try {
-                  await deleteVersion(v.id, label);
-                  totalDeleted++;
-                } catch (err) {
-                  console.error(`    ✗ FAILED to delete ${label}: ${err.message}`);
-                }
-              }
-              for (const v of untaggedToDelete) {
-                const label = `(untagged) ${v.name}`;
-                try {
-                  await deleteVersion(v.id, label);
-                  totalDeleted++;
-                } catch (err) {
-                  console.error(`    ✗ FAILED to delete ${label}: ${err.message}`);
-                }
+            for (const pkgName of pkgNames) {
+              try {
+                const { planned, deleted } = await cleanupPackage(pkgName);
+                totalToDelete += planned;
+                totalDeleted += deleted;
+              } catch (err) {
+                failedPackages.push(pkgName);
+                console.error(`\n✗ Package ${pkgName} skipped: ${err.message}`);
               }
             }
 
@@ -305,4 +369,7 @@ jobs:
               if (totalDeleted < totalToDelete) {
                 core.setFailed(`Failed to delete ${totalToDelete - totalDeleted} version(s).`);
               }
+            }
+            if (failedPackages.length > 0) {
+              core.setFailed(`Could not process package(s): ${failedPackages.join(', ')}`);
             }
