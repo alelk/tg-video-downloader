@@ -1,7 +1,8 @@
 name: Cleanup Old Package Versions
 
-# Manual cleanup of old pre-release (and optionally unreferenced untagged) GHCR container
-# package versions for this repository. Stable release tags are never deleted.
+# Manual cleanup of old pre-release, optionally old release, and optionally unreferenced untagged
+# GHCR container package versions for this repository. By default stable release tags are never
+# deleted; set `min_releases_to_keep` (>= 1) to keep only the N newest releases and delete the rest.
 # Always run with `dry_run: true` first to inspect what would be removed.
 on:
   workflow_dispatch:
@@ -9,8 +10,13 @@ on:
       min_versions_to_keep:
         description: "Количество последних пререлизных версий, которые нужно оставить"
         required: true
-        default: 5
+        default: 3
         type: number
+      min_releases_to_keep:
+        description: "Количество последних релизных версий (минимум 1), которые нужно оставить; остальные релизы удаляются. Пусто — релизы не удаляются"
+        required: false
+        default: ""
+        type: string
       ignore_versions:
         description: 'Regex для тегов, которые нельзя удалять (например: "^1\\.2\\.")'
         required: false
@@ -46,6 +52,7 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           MIN_TO_KEEP: ${{ inputs.min_versions_to_keep }}
+          MIN_RELEASES_TO_KEEP: ${{ inputs.min_releases_to_keep }}
           IGNORE_PATTERN: ${{ inputs.ignore_versions }}
           DELETE_UNTAGGED: ${{ inputs.delete_untagged }}
           DRY_RUN: ${{ inputs.dry_run }}
@@ -56,6 +63,9 @@ jobs:
             const owner = context.repo.owner;
             const pkgName = context.repo.repo.toLowerCase();
             const minToKeep = Number(process.env.MIN_TO_KEEP);
+            const minReleasesInput = (process.env.MIN_RELEASES_TO_KEEP || '').trim();
+            const pruneReleases = minReleasesInput !== '';
+            const minReleasesToKeep = pruneReleases ? Number(minReleasesInput) : null;
             const ignoreInput = (process.env.IGNORE_PATTERN || '').trim();
             const deleteUntagged = process.env.DELETE_UNTAGGED === 'true';
             const dryRun = process.env.DRY_RUN !== 'false';
@@ -66,12 +76,18 @@ jobs:
               return;
             }
 
+            if (pruneReleases && (!Number.isInteger(minReleasesToKeep) || minReleasesToKeep < 1)) {
+              core.setFailed(`min_releases_to_keep must be an integer >= 1 or empty, got: ${minReleasesInput}`);
+              return;
+            }
+
             const ignoreRegex = ignoreInput ? new RegExp(ignoreInput) : null;
             const isPreReleaseTag = (tag) => /-(rc|alpha|beta|snapshot)[.\d]/i.test(tag);
 
             console.log('='.repeat(60));
             console.log(`Package          : ghcr.io/${owner.toLowerCase()}/${pkgName}`);
-            console.log(`Min keep         : ${minToKeep}`);
+            console.log(`Min keep (pre)   : ${minToKeep}`);
+            console.log(`Min keep (release): ${pruneReleases ? minReleasesToKeep : '(all releases kept)'}`);
             console.log(`Ignore pattern   : ${ignoreInput || '(none)'}`);
             console.log(`Delete untagged  : ${deleteUntagged}`);
             console.log(`Dry run          : ${dryRun}`);
@@ -183,20 +199,27 @@ jobs:
             );
 
             // Classify tagged versions:
-            // - Any version with at least one stable (non-prerelease) tag is ALWAYS kept.
+            // - Any version with at least one stable (non-prerelease) tag is a release. Releases are always
+            //   kept unless `min_releases_to_keep` is set: then ignored ones + newest N are kept, the rest deleted.
             // - Among pure pre-release versions, keep ignored ones + newest `minToKeep`, delete the rest.
+            let keptReleases = 0;
             let keptPreReleases = 0;
             const keptTagged = [];
             const taggedToDelete = [];
 
             for (const v of taggedVersions) {
               const tags = v.metadata.container.tags;
+              const ignored = ignoreRegex ? tags.some((t) => ignoreRegex.test(t)) : false;
               const hasStableTag = tags.some((t) => !isPreReleaseTag(t));
               if (hasStableTag) {
-                keptTagged.push(v);
+                if (!pruneReleases || ignored || keptReleases < minReleasesToKeep) {
+                  if (!ignored) keptReleases++;
+                  keptTagged.push(v);
+                } else {
+                  taggedToDelete.push(v);
+                }
                 continue;
               }
-              const ignored = ignoreRegex ? tags.some((t) => ignoreRegex.test(t)) : false;
               if (ignored || keptPreReleases < minToKeep) {
                 if (!ignored) keptPreReleases++;
                 keptTagged.push(v);
@@ -232,7 +255,7 @@ jobs:
             }
 
             // Report plan
-            console.log(`\nPre-release tagged versions to delete: ${taggedToDelete.length}`);
+            console.log(`\nTagged versions (releases/pre-releases) to delete: ${taggedToDelete.length}`);
             for (const v of taggedToDelete) {
               console.log(`    [${v.metadata.container.tags.join(', ')}]  ${v.name}  created: ${v.created_at}`);
             }
@@ -248,7 +271,7 @@ jobs:
               }
             }
 
-            // Delete tagged pre-releases FIRST, then unreferenced untagged child manifests.
+            // Delete tagged versions FIRST, then unreferenced untagged child manifests.
             const totalToDelete = taggedToDelete.length + untaggedToDelete.length;
             let totalDeleted = 0;
 
