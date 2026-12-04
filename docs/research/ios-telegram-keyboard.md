@@ -195,8 +195,11 @@ The owner authorized Compose 1.12.2 plus full bridge removal, deferring device c
 after deployment. The candidate is implemented; resolved JS UI/foundation/runtime and the
 published UI sources were checked. See [02.2 executor notes](../plans/step-02/02.2-upstream-repair.md)
 for artifact hashes, test/build results and limitations. The earlier planning-only results
-above remain a historical record. The incident is still open: no affected-iPhone success or
-deployment result has been recorded.
+above remain a historical record. The incident is still open. In subsequent owner testing, switching/tapping between two
+fields only sometimes shows the keyboard; the interface can hang and a field can stop
+accepting taps/cursor placement. The deployed bundle/device identity is not yet confirmed.
+See [acceptance notes](../plans/step-02/02.3-device-acceptance.md). These symptoms exceed a
+simple dismiss/reopen case, so #3517 is not a verified complete remedy.
 
 ## Sources
 

@@ -182,6 +182,11 @@ removes the global HTML keyboard bridge. Production distribution and 518 JVM tes
 and server tests are blocked on the PostgreSQL image download. Device acceptance and deployment identity remain pending. The current phase is Step 02. The October 31 asset revalidation change (`ea506f1`) is separate
 from focus repair and does not prove the installed WebView loaded fresh assets.
 
+Owner follow-up (2026-10-31): first candidate did not meet acceptance. Keyboard opening
+remains intermittent when switching between fields; UI hangs and loss of field clickability
+were also reported. Deployed artifact/device identity and the cause of the hangs remain
+unverified; see [02.3 notes](plans/step-02/02.3-device-acceptance.md).
+
 ## Known issues
 
 The Step 01 findings below were deliberately not fixed in that step (behaviour changes, out of
