@@ -1,5 +1,12 @@
 # TGVD CHANGELOG
 
+## [1.43.6](https://github.com/alelk/tg-video-downloader/compare/v1.43.5...v1.43.6) (2026-12-31)
+
+
+### Bug Fixes
+
+* **yt-dlp:** keep rotated cookies and show the saved cookie source ([e6bd9c1](https://github.com/alelk/tg-video-downloader/commit/e6bd9c139027e05bd5e772f98028198904f8ce7e))
+
 ## [1.43.5](https://github.com/alelk/tg-video-downloader/compare/v1.43.4...v1.43.5) (2026-12-31)
 
 
