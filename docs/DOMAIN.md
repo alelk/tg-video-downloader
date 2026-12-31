@@ -1752,7 +1752,8 @@ defaultMediaSelection)` is mapped to `PreviewResponseDto` in `api:mapping`.
 - `UpdateSystemSettingsUseCase(UpdateSystemSettingsRequest)`: language codes trimmed, lowercased,
   `_` → `-`, blanks/duplicates dropped; legacy `subLangs` becomes `preferredSubtitleLanguages` and is
   not stored; `maxAdditionalAudioTracks` clamped to `0..8`; a missing secret or an unknown proxy type
-  keeps the stored value.
+  keeps the stored value; blank `cookiesContent` removes the stored cookies. `GET` reports their
+  presence as `hasCookiesContent`.
 - `GetYtDlpStatusUseCase` — installed version (required) + latest release (best effort; unknown on a
   GitHub failure), `checkedAt` from the injected `Clock`. `UpdateYtDlpUseCase` — refused with
   `YtDlpUpdateDisabled` (HTTP `403 UPDATE_DISABLED`) when the config disallows updates.

@@ -60,6 +60,7 @@ class SystemRoutesTest :
                 YtDlpSettingsDto(
                     cookiesFromBrowser = "firefox",
                     cookiesContent = null,
+                    hasCookiesContent = true,
                     legacyServerConnect = true,
                     preferredAudioLanguages = listOf("en-us", "de"),
                     maxAdditionalAudioTracks = 8,

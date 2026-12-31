@@ -64,6 +64,16 @@ class SystemUseCasesTest :
                 saved.ytDlp.maxAdditionalAudioTracks shouldBe 0
             }
 
+            test("blank cookies text removes the stored cookies") {
+                val store =
+                    FakeSystemSettingsStore(SystemSettings(ytDlp = YtDlpSettings(cookiesContent = "# cookies")))
+                val saved =
+                    UpdateSystemSettingsUseCase(store, NoopTransactionRunner())(
+                        requested.copy(ytDlp = YtDlpSettings(cookiesContent = "")),
+                    )
+                saved.ytDlp.cookiesContent shouldBe null
+            }
+
             test("missing secrets and an unknown proxy type keep the stored values") {
                 val store =
                     FakeSystemSettingsStore(

@@ -55,10 +55,12 @@ private val WEBM_AUDIO_CODECS = setOf("opus", "vorbis")
 /**
  * @param poTokenProviderUrl URL of the bgutil PO-token HTTP server (e.g. `http://bgutil:4416`), from
  *   the `BGUTIL_HTTP_ENDPOINT` environment variable; null/blank = the plugin's default (127.0.0.1:4416).
+ * @param dataDirectory where the jar of the pasted cookies lives between runs.
  */
 class YtDlpRunner(
     private val settingsHolder: SystemSettingsHolder,
     private val poTokenProviderUrl: String? = System.getenv("BGUTIL_HTTP_ENDPOINT"),
+    dataDirectory: java.io.File = defaultDataDirectory(),
 ) : VideoInfoExtractor,
     VideoDownloader {
 
@@ -87,30 +89,37 @@ class YtDlpRunner(
         }
     }
 
+    private val managedCookies = ManagedCookies(java.io.File(dataDirectory, "yt-dlp-cookies"))
+
     /**
-     * Managed cookies file: when [YtDlpConfig.cookiesContent] is set, the text is written here
-     * so yt-dlp can pick it up via --cookies.
+     * A private copy of the pasted cookies for one yt-dlp run, or null when another source is active.
+     * Close it after the process ends, so that the cookies yt-dlp wrote back are kept.
      */
-    private val managedCookiesFile: java.io.File
-        get() = java.io.File(System.getProperty("java.io.tmpdir"), "tgvd-managed-cookies.txt")
+    private fun openCookies(): ManagedCookies.Session? {
+        if (!config.cookiesFromBrowser.isNullOrBlank()) return null
+        val content = config.cookiesContent?.takeIf { it.isNotBlank() } ?: return null
+        return try {
+            managedCookies.open(content)
+        } catch (e: java.io.IOException) {
+            logger.error(e) { "Failed to write managed cookies file" }
+            null
+        }
+    }
 
     /**
      * Append cookies arguments from config (--cookies-from-browser or --cookies).
      * Priority: browser > content > file.
      */
-    private fun MutableList<String>.addCookiesArgs() {
+    private fun MutableList<String>.addCookiesArgs(cookies: ManagedCookies.Session?) {
         config.cookiesFromBrowser?.takeIf { it.isNotBlank() }?.let {
             add("--cookies-from-browser")
             add(it)
             return
         }
-        config.cookiesContent?.takeIf { it.isNotBlank() }?.let { content ->
-            try {
-                managedCookiesFile.writeText(content)
+        if (!config.cookiesContent.isNullOrBlank()) {
+            cookies?.let {
                 add("--cookies")
-                add(managedCookiesFile.absolutePath)
-            } catch (e: Exception) {
-                logger.error(e) { "Failed to write managed cookies file" }
+                add(it.file.absolutePath)
             }
             return
         }
@@ -402,12 +411,12 @@ class YtDlpRunner(
             Triple(process.awaitExit(), stdout, stderr)
         }
 
-    private fun buildExtractArgs(url: String): List<String> = buildList {
+    private fun buildExtractArgs(url: String, cookies: ManagedCookies.Session?): List<String> = buildList {
         add(config.path)
         add("--dump-json")
         add("--no-download")
         add("--no-playlist")
-        addCookiesArgs()
+        addCookiesArgs(cookies)
         addSslArgs(url)
         addSiteArgs()
         addNetworkArgs()
@@ -422,7 +431,8 @@ class YtDlpRunner(
 
     override suspend fun extract(url: String): Either<DomainError, VideoInfo> = withContext(Dispatchers.IO) {
         try {
-            val args = buildExtractArgs(url)
+            val cookies = openCookies()
+            val args = buildExtractArgs(url, cookies)
             val effectiveArgs = effectiveExtractorArgs()
             logger.info {
                 "Extracting video info: yt-dlp --dump-json $url " +
@@ -432,7 +442,8 @@ class YtDlpRunner(
             }
             logger.debug { "yt-dlp extract full command: ${args.safeCommand()}" }
 
-            val (exitCode, stdout, stderr) = runExtractProcess(args)
+            val (exitCode, stdout, rawStderr) = cookies.use { runExtractProcess(args) }
+            val stderr = redactUrlCredentials(rawStderr)
 
             if (exitCode != 0) {
                 logger.error {
@@ -529,6 +540,7 @@ class YtDlpRunner(
         mediaSelection: MediaSelection?,
     ): Either<DomainError, FilePath> = withContext(Dispatchers.IO) {
         try {
+            val cookies = openCookies()
             val args = buildList {
                 add(config.path)
                 add("-o")
@@ -542,7 +554,7 @@ class YtDlpRunner(
                 // Without it, yt-dlp hides ffmpeg's own stderr on a postprocessor failure (e.g. a failed
                 // merge) behind a generic "Conversion failed!" — this surfaces the real cause in `output`.
                 add("--verbose")
-                addCookiesArgs()
+                addCookiesArgs(cookies)
                 addSslArgs(url.value)
                 addFormatArgs(policy, videoInfo, mediaSelection, outputPath)
                 addResilienceArgs()
@@ -559,14 +571,16 @@ class YtDlpRunner(
             }
 
             logger.info { "yt-dlp command: ${args.safeCommand()}" }
-            val (exitCode, output) = ProcessBuilder(args)
-                .redirectErrorStream(true)
-                .enrichPath()
-                .start()
-                .runCancellable { process ->
-                    val output = process.inputStream.bufferedReader().use { it.readText() }
-                    process.awaitExit() to output
-                }
+            val (exitCode, output) = cookies.use {
+                ProcessBuilder(args)
+                    .redirectErrorStream(true)
+                    .enrichPath()
+                    .start()
+                    .runCancellable { process ->
+                        val output = redactUrlCredentials(process.inputStream.bufferedReader().use { it.readText() })
+                        process.awaitExit() to output
+                    }
+            }
 
             if (exitCode != 0) {
                 logger.error { "yt-dlp download failed (exit=$exitCode): ${output.takeLast(2000)}" }
@@ -602,6 +616,7 @@ class YtDlpRunner(
             null
         }
 
+        val cookies = openCookies()
         val args = buildList {
             add(config.path)
             add("-o")
@@ -617,7 +632,7 @@ class YtDlpRunner(
             // merge) behind a generic "Conversion failed!" — this surfaces the real cause in the logged
             // output tail below.
             add("--verbose")
-            addCookiesArgs()
+            addCookiesArgs(cookies)
             addSslArgs(url.value)
             addFormatArgs(policy, videoInfo, mediaSelection, outputPath)
             addResilienceArgs()
@@ -638,39 +653,45 @@ class YtDlpRunner(
 
         var downloadedFormatId: String? = null
         logger.info { "yt-dlp command: ${args.safeCommand()}" }
-        val process = ProcessBuilder(args).redirectErrorStream(true).enrichPath().start()
         val outputLines = mutableListOf<String>()
-        val progressTracker = MediaProgressTracker(selectedFormatId?.split('+')?.size ?: 1)
-        // Cancelling the collector (a cancelled job, a shutdown) cancels this producer: the process tree
-        // is terminated, its stdout closes and the read loop below ends.
-        val exitCode = process.runCancellable {
-            process.inputStream.bufferedReader().useLines { lines ->
-                for (line in lines) {
-                    outputLines += line
-                    // Log informational lines about format selection, merging, and warnings
-                    if (line.contains("[info]") ||
-                        line.contains("[merger]") ||
-                        line.contains("[download] Destination") ||
-                        line.contains("Downloading format") ||
-                        line.contains("[warning]") ||
-                        line.contains("[error]")
-                    ) {
-                        logger.info { "yt-dlp: $line" }
-                    }
+        val exitCode = cookies.use {
+            val process = ProcessBuilder(args).redirectErrorStream(true).enrichPath().start()
+            val progressTracker = MediaProgressTracker(selectedFormatId?.split('+')?.size ?: 1)
+            // Cancelling the collector (a cancelled job, a shutdown) cancels this producer: the process tree
+            // is terminated, its stdout closes and the read loop below ends.
+            process.runCancellable {
+                process.inputStream.bufferedReader().useLines { lines ->
+                    for (rawLine in lines) {
+                        // --verbose prints the proxy URL with its password; the output reaches the log and
+                        // the job error.
+                        val line = redactUrlCredentials(rawLine)
+                        outputLines += line
+                        // Log informational lines about format selection, merging, and warnings
+                        if (line.contains("[info]") ||
+                            line.contains("[merger]") ||
+                            line.contains("[download] Destination") ||
+                            line.contains("Downloading format") ||
+                            line.contains("[warning]") ||
+                            line.contains("[error]")
+                        ) {
+                            logger.info { "yt-dlp: $line" }
+                        }
 
-                    // Try to extract downloaded format ID from log
-                    // Example: [info] BaW_jenozKc: Downloading 1 format(s): 303+251
-                    if (line.contains("Downloading 1 format(s):")) {
-                        downloadedFormatId = line.substringAfter("Downloading 1 format(s):").trim()
-                    } else if (line.contains("Downloading format")) {
-                        // Example: [download] Downloading format 22
-                        downloadedFormatId = line.substringAfter("Downloading format").trim().split(" ").firstOrNull()
-                    }
+                        // Try to extract downloaded format ID from log
+                        // Example: [info] BaW_jenozKc: Downloading 1 format(s): 303+251
+                        if (line.contains("Downloading 1 format(s):")) {
+                            downloadedFormatId = line.substringAfter("Downloading 1 format(s):").trim()
+                        } else if (line.contains("Downloading format")) {
+                            // Example: [download] Downloading format 22
+                            downloadedFormatId =
+                                line.substringAfter("Downloading format").trim().split(" ").firstOrNull()
+                        }
 
-                    progressTracker.onLine(line)?.let { emit(DownloadEvent.Progress(it)) }
+                        progressTracker.onLine(line)?.let { emit(DownloadEvent.Progress(it)) }
+                    }
                 }
+                process.awaitExit()
             }
-            process.awaitExit()
         }
         if (exitCode != 0) {
             val output = outputLines.takeLast(150).joinToString("\n")
@@ -755,6 +776,11 @@ class YtDlpRunner(
         null
     }
 }
+
+private val URL_CREDENTIALS = Regex("""(?<=://)[^/\s'"?#]+@""")
+
+/** Hides `user:password@` in any URL, e.g. the proxy URL that `yt-dlp --verbose` echoes back. */
+internal fun redactUrlCredentials(text: String): String = text.replace(URL_CREDENTIALS, "<redacted>@")
 
 /**
  * True for yt-dlp's per-format intermediate file names (e.g. "Title.f270.mp4", "Title.f139-drc.m4a")

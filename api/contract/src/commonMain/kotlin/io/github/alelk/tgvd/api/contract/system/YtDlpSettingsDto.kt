@@ -11,6 +11,8 @@ data class YtDlpSettingsDto(
     val cookiesContent: String? = null,
     /** Path to a Netscape-format cookies file on the server for --cookies. */
     val cookiesFile: String? = null,
+    /** Response only: pasted cookies are stored. Their text is a secret and is never sent back. */
+    val hasCookiesContent: Boolean = false,
 
     // ── SSL workarounds ───────────────────────────────────────────────────────
     /** Enable --legacy-server-connect to fix SSL errors on some sites (e.g. RuTube). */

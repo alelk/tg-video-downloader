@@ -16,6 +16,8 @@ data class SettingsForm(
     val cookiesSource: CookiesSource = CookiesSource.BROWSER,
     val cookiesFromBrowser: String = "",
     val cookiesContent: String = "",
+    /** The server holds pasted cookies; their text is never sent back. */
+    val hasStoredCookies: Boolean = false,
     val cookiesFile: String = "",
     // Proxy
     val proxyEnabled: Boolean = false,
@@ -70,7 +72,9 @@ data class SettingsForm(
     private fun toYtDlpSettings() = YtDlpSettingsDto(
         // Cookies — send only the active source
         cookiesFromBrowser = activeCookies(CookiesSource.BROWSER, cookiesFromBrowser),
-        cookiesContent = activeCookies(CookiesSource.TEXT, cookiesContent),
+        // null keeps the stored text; "" removes it, or it would keep winning over the file path.
+        cookiesContent = activeCookies(CookiesSource.TEXT, cookiesContent)
+            ?: "".takeIf { hasStoredCookies && cookiesSource != CookiesSource.TEXT },
         cookiesFile = activeCookies(CookiesSource.FILE, cookiesFile),
         legacyServerConnect = legacyServerConnect,
         noCheckCertificate = noCheckCertificate,
@@ -129,11 +133,13 @@ data class SettingsForm(
             return SettingsForm(
                 cookiesSource = when {
                     ytDlp.cookiesFromBrowser?.isNotBlank() == true -> CookiesSource.BROWSER
+                    ytDlp.hasCookiesContent || !ytDlp.cookiesContent.isNullOrBlank() -> CookiesSource.TEXT
                     ytDlp.cookiesFile?.isNotBlank() == true -> CookiesSource.FILE
                     else -> CookiesSource.BROWSER
                 },
                 cookiesFromBrowser = ytDlp.cookiesFromBrowser.orEmpty(),
                 cookiesContent = ytDlp.cookiesContent.orEmpty(),
+                hasStoredCookies = ytDlp.hasCookiesContent,
                 cookiesFile = ytDlp.cookiesFile.orEmpty(),
                 proxyEnabled = proxy.enabled,
                 proxyType = proxy.type,

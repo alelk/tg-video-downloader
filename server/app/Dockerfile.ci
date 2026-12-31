@@ -57,7 +57,7 @@ WORKDIR /app
 
 COPY ${JAR_PATH} ./app.jar
 
-RUN mkdir -p /data/media /data/temp /app/bin && \
+RUN mkdir -p /data/media /data/temp /app/bin /app/data && \
     chown -R appuser:appgroup /app /data
 
 # ── yt-dlp plugin: bgutil PO-token provider (https://github.com/Brainicism/bgutil-ytdlp-pot-provider) ──

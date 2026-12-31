@@ -95,7 +95,7 @@ WORKDIR /app
 COPY --from=builder /build/server/app/build/libs/tgvd-server.jar ./app.jar
 
 # /app/bin — writable dir for yt-dlp (downloaded/updated by YtDlpBootstrap at runtime)
-RUN mkdir -p /data/media /data/temp /app/bin && \
+RUN mkdir -p /data/media /data/temp /app/bin /app/data && \
     chown -R appuser:appgroup /app /data
 
 # ── yt-dlp plugin: bgutil PO-token provider (https://github.com/Brainicism/bgutil-ytdlp-pot-provider) ──

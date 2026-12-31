@@ -147,6 +147,15 @@ private fun TextCookies(
         Spacer(modifier = Modifier.height(8.dp))
     }
 
+    if (form.hasStoredCookies) {
+        Text(
+            "Cookies are saved. Paste new text to replace them, or choose Browser → None to remove them.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+    }
+
     OutlinedTextField(
         value = form.cookiesContent,
         onValueChange = { onFormChange(form.copy(cookiesContent = it)) },
@@ -179,12 +188,16 @@ private fun CookieExportHint() {
             Text(
                 "1. Install the \"Get cookies.txt LOCALLY\" extension\n" +
                     "   Chrome: chrome.google.com/webstore → search \"Get cookies.txt\"\n" +
-                    "   Firefox: addons.mozilla.org → search \"cookies.txt\"\n\n" +
-                    "2. Open the site (e.g. youtube.com) and sign in\n\n" +
-                    "3. Click the extension icon → Export → Netscape format\n\n" +
-                    "4. Copy all the text and paste it into the field below\n\n" +
-                    "Tip: use a private/incognito window for a clean export.\n" +
-                    "Docs: github.com/yt-dlp/yt-dlp#cookies",
+                    "   Firefox: addons.mozilla.org → search \"cookies.txt\"\n" +
+                    "   Allow the extension in private windows\n\n" +
+                    "2. Open a private/incognito window and sign in to YouTube\n\n" +
+                    "3. In the same tab open youtube.com/robots.txt\n\n" +
+                    "4. Export the youtube.com cookies in Netscape format\n\n" +
+                    "5. Close the private window right away and never reopen that session, " +
+                    "otherwise YouTube rotates the cookies and the copy stops working\n\n" +
+                    "6. Paste the text into the field below and save\n\n" +
+                    "Use a separate account: YouTube may ban accounts used by downloaders.\n" +
+                    "Docs: github.com/yt-dlp/yt-dlp/wiki/Extractors",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
             )

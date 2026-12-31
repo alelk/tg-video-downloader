@@ -45,11 +45,19 @@ class SettingsFormTest :
             ytDlp.cookiesFile shouldBe null
         }
 
-        test("a cookies file is shown as the file source; otherwise the browser source is active") {
+        test("the shown source is the one the server uses") {
             SettingsForm.from(SystemSettingsDto(YtDlpSettingsDto(cookiesFile = "/c.txt"))).cookiesSource shouldBe
                 CookiesSource.FILE
-            SettingsForm.from(SystemSettingsDto(YtDlpSettingsDto(cookiesContent = "x"))).cookiesSource shouldBe
-                CookiesSource.BROWSER
+            SettingsForm.from(SystemSettingsDto(YtDlpSettingsDto(hasCookiesContent = true))).cookiesSource shouldBe
+                CookiesSource.TEXT
+            SettingsForm.from(SystemSettingsDto()).cookiesSource shouldBe CookiesSource.BROWSER
+        }
+
+        test("stored cookies are kept while Paste Text stays selected and removed when another source is chosen") {
+            val form = SettingsForm.from(SystemSettingsDto(YtDlpSettingsDto(hasCookiesContent = true)))
+
+            form.toRequest().ytDlp.cookiesContent shouldBe null
+            form.copy(cookiesSource = CookiesSource.FILE).toRequest().ytDlp.cookiesContent shouldBe ""
         }
 
         test("typed numbers fall back to their defaults and are clamped; language lists are normalised") {

@@ -3,6 +3,7 @@
     "cookiesFromBrowser": "firefox",
     "cookiesContent": "# Netscape HTTP Cookie File",
     "cookiesFile": "/data/cookies.txt",
+    "hasCookiesContent": false,
     "legacyServerConnect": true,
     "noCheckCertificate": true,
     "preferredFormats": "bestvideo[height<=1080]+bestaudio/best",

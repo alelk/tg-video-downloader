@@ -91,9 +91,10 @@ yt-dlp --cookies /path/to/cookies.txt <url>
 1. Install "Get cookies.txt LOCALLY" extension:
    - Chrome: https://chrome.google.com/webstore/detail/get-cookiestxt-locally/cclelndahbckbenkjhflpdbgdldlbecc
    - Firefox: https://addons.mozilla.org/en-US/firefox/addon/cookies-txt/
-2. Open the target site and log in
+2. Open a private window and log in (for YouTube, then open `youtube.com/robots.txt` in the same tab)
 3. Click the extension icon → Export → Netscape format
-4. Use the file with `--cookies`
+4. Close the private window and never reopen that session, or YouTube rotates the cookies
+5. Use the file with `--cookies`
 
 ---
 
@@ -269,7 +270,7 @@ YouTube needs a JavaScript runtime (deno — the server image ships it) for full
 | `YtDlpConfig` field       | yt-dlp argument                              |
 |---------------------------|----------------------------------------------|
 | `cookiesFromBrowser`      | `--cookies-from-browser <value>`             |
-| `cookiesContent`          | Written to temp file → `--cookies <tmpfile>` |
+| `cookiesContent`          | Jar in `/app/data/yt-dlp-cookies`, a copy per run → `--cookies <copy>` |
 | `cookiesFile`             | `--cookies <value>`                          |
 | `legacyServerConnect`     | `--legacy-server-connect`                    |
 | `noCheckCertificate`      | `--no-check-certificate`                     |

@@ -88,6 +88,8 @@ services:
     volumes:
       - ${TGVD_MEDIA_DIR:-./data/media}:/data/media
       - ${TGVD_TEMP_DIR:-./data/temp}:/data/temp
+      # Jar of the cookies pasted in Settings (yt-dlp writes rotated cookies back into it).
+      - server-data:/app/data
     depends_on:
       db:
         condition: service_healthy
@@ -118,6 +120,8 @@ services:
 volumes:
   db-data:
     name: tgvd-db-data
+  server-data:
+    name: tgvd-server-data
 
 configs:
   server-config:

@@ -3,6 +3,7 @@
     "cookiesFromBrowser": null,
     "cookiesContent": null,
     "cookiesFile": null,
+    "hasCookiesContent": false,
     "legacyServerConnect": false,
     "noCheckCertificate": false,
     "preferredFormats": null,

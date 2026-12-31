@@ -52,6 +52,7 @@ private fun YtDlpSettings.toDto(): YtDlpSettingsDto = YtDlpSettingsDto(
     cookiesFromBrowser = cookiesFromBrowser,
     cookiesContent = null,
     cookiesFile = cookiesFile,
+    hasCookiesContent = !cookiesContent.isNullOrBlank(),
     legacyServerConnect = legacyServerConnect,
     noCheckCertificate = noCheckCertificate,
     preferredFormats = preferredFormats,

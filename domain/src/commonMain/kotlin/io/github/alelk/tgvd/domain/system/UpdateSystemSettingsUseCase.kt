@@ -7,6 +7,7 @@ import io.github.alelk.tgvd.domain.tx.TransactionRunner
  *
  * - `null` [YtDlpSettings.cookiesContent] and `null` [ProxySettingsRequest.password] keep the stored
  *   secret: the settings screen never receives the secrets, so it cannot send them back.
+ * - A blank [YtDlpSettings.cookiesContent] removes the stored cookies.
  * - [ProxySettingsRequest.type] `null` (a type the server does not know) keeps the stored type.
  */
 data class UpdateSystemSettingsRequest(val ytDlp: YtDlpSettings, val proxy: ProxySettingsRequest)
@@ -55,7 +56,7 @@ class UpdateSystemSettingsUseCase(
     }
 
     private fun YtDlpSettings.normalized(keepCookiesContent: String?): YtDlpSettings = copy(
-        cookiesContent = cookiesContent ?: keepCookiesContent,
+        cookiesContent = (cookiesContent ?: keepCookiesContent)?.takeIf { it.isNotBlank() },
         preferredAudioLanguages = preferredAudioLanguages.normalizedLanguages(),
         maxAdditionalAudioTracks = maxAdditionalAudioTracks.coerceIn(0, MAX_ADDITIONAL_AUDIO_TRACKS),
         originalAudioLanguage = originalAudioLanguage?.normalizedLanguage()?.takeIf { it.isNotBlank() },
