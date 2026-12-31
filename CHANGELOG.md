@@ -1,5 +1,12 @@
 # TGVD CHANGELOG
 
+## [1.43.5](https://github.com/alelk/tg-video-downloader/compare/v1.43.4...v1.43.5) (2026-12-31)
+
+
+### Bug Fixes
+
+* **yt-dlp:** restore YouTube extraction (deno, bgutil plugin, base_url) ([4b36e70](https://github.com/alelk/tg-video-downloader/commit/4b36e70308e83d4fd6688c68e8d988750943b414))
+
 ## [1.43.4](https://github.com/alelk/tg-video-downloader/compare/v1.43.3...v1.43.4) (2026-10-31)
 
 
