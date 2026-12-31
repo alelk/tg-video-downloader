@@ -52,8 +52,14 @@ private val logger = KotlinLogging.logger {}
 private val WEBM_VIDEO_CODECS = setOf("vp8", "vp9", "vp09", "av01", "av1")
 private val WEBM_AUDIO_CODECS = setOf("opus", "vorbis")
 
-class YtDlpRunner(private val settingsHolder: SystemSettingsHolder) :
-    VideoInfoExtractor,
+/**
+ * @param poTokenProviderUrl URL of the bgutil PO-token HTTP server (e.g. `http://bgutil:4416`), from
+ *   the `BGUTIL_HTTP_ENDPOINT` environment variable; null/blank = the plugin's default (127.0.0.1:4416).
+ */
+class YtDlpRunner(
+    private val settingsHolder: SystemSettingsHolder,
+    private val poTokenProviderUrl: String? = System.getenv("BGUTIL_HTTP_ENDPOINT"),
+) : VideoInfoExtractor,
     VideoDownloader {
 
     private val config: YtDlpConfig get() = settingsHolder.ytDlpConfig
@@ -358,9 +364,20 @@ class YtDlpRunner(private val settingsHolder: SystemSettingsHolder) :
         }
     }
 
+    /**
+     * Every `--extractor-args` value to pass. yt-dlp takes one `IE_KEY:ARGS` per flag — arguments
+     * for a different extractor joined with `;` would be read as arguments of the first one — so the
+     * bgutil PO-token provider's `base_url` goes in a flag of its own. The plugin itself does not read
+     * `BGUTIL_HTTP_ENDPOINT`; without this it looks for the server on 127.0.0.1:4416.
+     */
+    internal fun extractorArgsValues(): List<String> = listOfNotNull(
+        effectiveExtractorArgs(),
+        poTokenProviderUrl?.takeIf { it.isNotBlank() }?.let { "youtubepot-bgutilhttp:base_url=${it.trimEnd('/')}" },
+    )
+
     /** Append site-specific arguments (extractor-args, sponsorblock). */
     private fun MutableList<String>.addSiteArgs() {
-        effectiveExtractorArgs()?.let {
+        extractorArgsValues().forEach {
             add("--extractor-args")
             add(it)
         }

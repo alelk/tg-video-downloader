@@ -16,13 +16,15 @@ services:
 
   # ── bgutil PO-token provider (optional, YouTube 4K without cookies) ──
   # Generates YouTube Proof-of-Origin tokens for yt-dlp.
-  # Plugin installed in server image talks to this service via BGUTIL_HTTP_ENDPOINT.
-  # To enable: set BGUTIL_HTTP_ENDPOINT=http://bgutil:4416 in .env
+  # The server passes BGUTIL_HTTP_ENDPOINT to yt-dlp as youtubepot-bgutilhttp:base_url.
+  # Keep the tag in step with BGUTIL_VERSION in server/app/Dockerfile (plugin and server must match).
   bgutil:
-    image: brainicism/bgutil-ytdlp-pot-provider:latest
+    image: brainicism/bgutil-ytdlp-pot-provider:2.0.2
     container_name: tgvd-bgutil
+    # The server is unauthenticated: publish it on the host's loopback only (the tgvd server reaches it
+    # over tgvd-network as http://bgutil:4416).
     ports:
-      - "4416:4416"
+      - "127.0.0.1:4416:4416"
     networks:
       - tgvd-network
     restart: unless-stopped
@@ -72,10 +74,8 @@ services:
       TELEGRAM_ALLOWED_USERNAMES: "${TELEGRAM_ALLOWED_USERNAMES:-}"
       TELEGRAM_DEV_MODE: "${TELEGRAM_DEV_MODE:-true}"
       YTDLP_COOKIES_FILE: "${YTDLP_COOKIES_FILE:-}"
-      # bgutil PO-token provider for YouTube (optional).
-      # Set to the bgutil service URL, e.g. http://bgutil:4416
-      # Requires the bgutil service to be running and on the same network.
-      BGUTIL_HTTP_ENDPOINT: "${BGUTIL_HTTP_ENDPOINT:-}"
+      # bgutil PO-token provider for YouTube (the bgutil service above). Empty = no provider.
+      BGUTIL_HTTP_ENDPOINT: "${BGUTIL_HTTP_ENDPOINT-http://bgutil:4416}"
       # Mini App auto-reply bot
       TELEGRAM_BOT_MINI_APP_ENABLED: "${TELEGRAM_BOT_MINI_APP_ENABLED:-false}"
       TELEGRAM_BOT_USERNAME: "${TELEGRAM_BOT_USERNAME:-}"
@@ -165,9 +165,10 @@ configs:
 
         # ── Anti-bot / stealth ────────────────────────────────────────────────────
 
-        # "web" client is required for PO-token support (bgutil plugin).
-        # "ios" (default) does not request PO tokens and can be limited to 360p on some videos.
-        youtubePlayerClient: "web"
+        # Empty = yt-dlp's own default clients, which it keeps current with YouTube (needs deno,
+        # shipped in the server image). Forcing a client is a fallback: e.g. "mweb" uses PO tokens
+        # from bgutil. Removed clients (tv_embedded, …) are skipped and break extraction.
+        youtubePlayerClient: ""
 
         # Random pause before each download: 5..15 sec.
         # Mimics a human thinking before clicking "download".

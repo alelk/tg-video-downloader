@@ -244,13 +244,23 @@ yt-dlp --proxy socks5://user:pass@127.0.0.1:1080 <url>
 
 ### YouTube player_client reference
 
-| Client        | JS runtime needed? | Notes                                                               |
-|---------------|--------------------|---------------------------------------------------------------------|
-| `ios`         | ❌ No               | Best for most cases. High quality, no JS needed. **Auto-fallback.** |
-| `web`         | ✅ Yes              | Default. Some formats only available here.                          |
-| `android`     | ❌ No               | Alternative to ios.                                                 |
-| `mweb`        | ❌ No               | Mobile web, lower quality.                                          |
-| `tv_embedded` | ❌ No               | For embedded players.                                               |
+YouTube needs a JavaScript runtime (deno — the server image ships it) for full extraction
+([EJS](https://github.com/yt-dlp/yt-dlp/wiki/EJS)). Prefer yt-dlp's default clients (empty
+`youtubePlayerClient`); force a client only as a fallback. Current list and PO-token needs:
+[README → youtube](https://github.com/yt-dlp/yt-dlp#youtube),
+[PO Token Guide](https://github.com/yt-dlp/yt-dlp/wiki/PO-Token-Guide).
+
+| Client       | PO token          | Notes                                                    |
+|--------------|-------------------|----------------------------------------------------------|
+| *(default)*  | —                 | yt-dlp picks clients itself and keeps them current       |
+| `mweb`       | GVS (bgutil)      | The PO Token Guide's recommended fallback                |
+| `web_safari` | GVS (bgutil)      | HLS formats                                              |
+| `tv`         | No                | DRM'd formats unless cookies are passed                  |
+| `android_vr` | No                | No "made for kids" videos                                |
+| `ios`        | GVS or player     | No account cookies                                       |
+| `web`        | GVS + subs        | SABR formats only                                        |
+
+`tv_embedded` was removed from yt-dlp: it is skipped with "Skipping unsupported client".
 
 ---
 

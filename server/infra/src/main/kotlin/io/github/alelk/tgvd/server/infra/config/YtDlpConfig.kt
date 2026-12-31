@@ -91,9 +91,8 @@ data class YtDlpConfig(
     // ── Site-specific ─────────────────────────────────────────────────────────
     /**
      * YouTube player client for --extractor-args "youtube:player_client=VALUE".
-     * "ios" and "android" do NOT require a JavaScript runtime (deno/node).
-     * "web" gives the most formats but requires deno to be installed.
-     * Empty string = yt-dlp default (currently "web", requires deno).
+     * Empty string = yt-dlp's default clients (recommended; needs a JS runtime — deno — for full
+     * YouTube support). A forced client is a fallback, e.g. "mweb" with PO tokens from bgutil.
      * Ignored if [extractorArgs] already contains "player_client".
      */
     val youtubePlayerClient: String = "ios",

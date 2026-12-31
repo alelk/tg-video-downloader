@@ -25,10 +25,11 @@ import io.github.alelk.tgvd.features.common.component.SectionCard
 import io.github.alelk.tgvd.features.settings.model.SettingsForm
 
 /**
- * YouTube player clients. "ios" and "android" work without a JS runtime (deno/node).
- * "web" requires deno but gives the most formats.
+ * YouTube player clients (yt-dlp `youtube:player_client`). "" — yt-dlp's own defaults, which it keeps
+ * current with YouTube; the rest are fallbacks. Clients yt-dlp removed (e.g. `tv_embedded`) are not
+ * offered: yt-dlp skips them, and with no client left extraction fails.
  */
-private val youtubePlayerClients = listOf("ios", "android", "web", "mweb", "tv_embedded", "")
+private val youtubePlayerClients = listOf("", "mweb", "web_safari", "tv", "android_vr", "ios", "web")
 
 /** Advanced yt-dlp settings (collapsible): rate limiting, performance, site-specific. */
 @Composable
@@ -172,7 +173,7 @@ private fun PlayerClientDropdown(form: SettingsForm, onFormChange: (SettingsForm
     var expanded by remember { mutableStateOf(false) }
     ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
         OutlinedTextField(
-            value = form.youtubePlayerClient.ifBlank { "yt-dlp default (web)" },
+            value = form.youtubePlayerClient.ifBlank { "yt-dlp default" },
             onValueChange = {},
             readOnly = true,
             label = { Text("YouTube Player Client") },
@@ -196,21 +197,20 @@ private fun PlayerClientDropdown(form: SettingsForm, onFormChange: (SettingsForm
 }
 
 private fun playerClientHint(client: String): String = when (client) {
-    "ios" -> "No JS runtime (deno) needed"
-    "android" -> "No JS runtime (deno) needed"
-    "web" -> "Requires deno installed on server"
-    "mweb" -> "No JS runtime needed, lower quality"
-    "tv_embedded" -> "No JS runtime needed"
-    "" -> "yt-dlp default (web) — requires deno"
+    "" -> "Recommended: yt-dlp picks the clients itself"
+    "mweb" -> "Needs PO tokens (bgutil provider)"
+    "web_safari" -> "Needs PO tokens (bgutil provider); HLS formats"
+    "tv" -> "No PO token; may need cookies"
+    "android_vr" -> "No PO token; no \"made for kids\" videos"
+    "ios" -> "Needs PO tokens; no account cookies"
+    "web" -> "Needs PO tokens; SABR formats only"
+    "tv_embedded" -> "Removed from yt-dlp — choose another client"
     else -> ""
 }
 
 private fun playerClientOption(client: String): String = when (client) {
-    "ios" -> "ios  (recommended, no deno needed)"
-    "android" -> "android  (no deno needed)"
-    "web" -> "web  (most formats, requires deno)"
-    "mweb" -> "mweb  (mobile, no deno)"
-    "tv_embedded" -> "tv_embedded  (no deno)"
-    "" -> "yt-dlp default (web, requires deno)"
+    "" -> "yt-dlp default  (recommended)"
+    "mweb" -> "mweb  (with PO tokens)"
+    "web_safari" -> "web_safari  (with PO tokens)"
     else -> client
 }

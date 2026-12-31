@@ -1,7 +1,7 @@
 ---
 status: stable
 owner: Alex (alelk)
-updated: 2026-09-30
+updated: 2026-12-31
 related: [ CONFIGURATION.md, SECURITY.md, ../docker-compose.yaml ]
 ---
 
@@ -17,13 +17,12 @@ related: [ CONFIGURATION.md, SECURITY.md, ../docker-compose.yaml ]
 
 | Dockerfile               | Image / use                                                          | Build                               |
 |--------------------------|----------------------------------------------------------------------|-------------------------------------|
-| `server/app/Dockerfile`  | server with the bgutil plugin, used by `docker-compose.yaml` (`server`); `GPU_VARIANT=base` by default | multi-stage, from source |
-| `Dockerfile.tgvd-server` | the same server image, `GPU_VARIANT=intel` by default                | multi-stage, from source            |
+| `server/app/Dockerfile`  | server with the bgutil plugin, used by `docker-compose.yaml` (`server`); `GPU_VARIANT=base` by default, `--build-arg GPU_VARIANT=intel` for Intel QSV/VAAPI | multi-stage, from source |
 | `tgminiapp/Dockerfile`   | Mini App (nginx), used by `docker-compose.yaml` (`webapp`)           | multi-stage, from source            |
-| `server/app/Dockerfile.ci` | `ghcr.io/<owner>/tg-video-downloader-server` (+ `-intel` tags) — **without** python/the bgutil plugin | runtime only, takes `tgvd-server.jar` |
+| `server/app/Dockerfile.ci` | `ghcr.io/<owner>/tg-video-downloader-server` (+ `-intel` tags), the same runtime composition | runtime only, takes `tgvd-server.jar` |
 | `tgminiapp/Dockerfile.ci`  | `ghcr.io/<owner>/tg-video-downloader-webapp`                       | runtime only, takes `tgvd-webapp.tar.gz` |
 
-**Builder stage** (the three multi-stage files): `eclipse-temurin:21-jdk` (Debian/Ubuntu — the Node.js
+**Builder stage** (the two multi-stage files): `eclipse-temurin:21-jdk` (Debian/Ubuntu — the Node.js
 that the Kotlin/JS plugin downloads needs glibc, so never Alpine), pinned to `linux/amd64` so Node.js
 also runs on ARM64 hosts. Gradle comes from the repository's wrapper: `gradlew`, `gradle/` (wrapper +
 version catalogue), the build scripts, `convention-plugins/` and `app.version` are copied first
@@ -35,7 +34,12 @@ also copies `kotlin-js-store/` so the locked npm versions (`yarn.lock`) are inst
 (GitHub Packages); the Mini App now uses `io.github.kirillNay:tg-mini-app` from Maven Central, so they
 are no longer required for the build.
 
-**Runtime stage (server)**: `eclipse-temurin:21-jre-noble` + `ffmpeg`, non-root `appuser` (uid 1001),
+**Runtime stage (server)**, the same in both server Dockerfiles: `eclipse-temurin:21-jre-noble` +
+`ffmpeg`; **deno** (`denoland/deno:bin-${DENO_VERSION}`) — the JavaScript runtime yt-dlp needs for
+YouTube ([EJS](https://github.com/yt-dlp/yt-dlp/wiki/EJS); the standalone yt-dlp binary bundles the EJS
+scripts); the **bgutil PO-token plugin** as its release zip in `/etc/yt-dlp/plugins/`
+(`BGUTIL_VERSION` + `BGUTIL_SHA256`, checked at build; no Python in the image — the standalone binary
+loads the zip for any user); non-root `appuser` (uid 1001),
 `EXPOSE 8080`, `HEALTHCHECK` on `/health`, writable `/data/media`, `/data/temp`, `/app/bin` (yt-dlp is
 downloaded there at runtime), `JAVA_OPTS` (`MaxRAMPercentage=75`, G1) overridable at `docker run`,
 `ENTRYPOINT ["sh","-c","exec java $JAVA_OPTS -jar /app/app.jar"]`. `GPU_VARIANT=intel` adds the Intel
@@ -64,7 +68,7 @@ Dockerfiles, `.env`/`.env.*`, the local `yt-dlp` binaries, `data/`, `output/`. `
 | `db`      | `postgres:16-alpine`                           | `5433:5432`              | volume `tgvd-db-data`, `pg_isready` check |
 | `server`  | `server/app/Dockerfile`                        | `8080:8080`              | waits for `db` healthy; config below      |
 | `webapp`  | `tgminiapp/Dockerfile`                         | `3000:80`                | `API_BASE_URL` (seen by the browser)      |
-| `bgutil`  | `brainicism/bgutil-ytdlp-pot-provider:latest`  | `4416:4416`              | optional, see `BGUTIL_HTTP_ENDPOINT`      |
+| `bgutil`  | `brainicism/bgutil-ytdlp-pot-provider:2.0.2`   | `127.0.0.1:4416:4416`    | PO tokens, see `BGUTIL_HTTP_ENDPOINT`     |
 
 The server's `application.yaml` is an inline compose `configs` entry mounted at
 `/app/config/application.yaml` (`APP_CONFIG`); secrets and switches come from environment variables
@@ -227,7 +231,7 @@ Public (no Telegram auth), `server/transport/.../route/HealthRoutes.kt`:
   runs the Flyway migrations **before** it accepts HTTP. An invalid config, an unreachable database or
   a failed migration ends the process with exit code `1` and the reason in the log — with
   `restart: unless-stopped` the container restarts until the cause is fixed.
-- **Graceful shutdown.** All three server Dockerfiles use
+- **Graceful shutdown.** Both server Dockerfiles use
   `ENTRYPOINT ["sh","-c","exec java $JAVA_OPTS -jar /app/app.jar"]`: `exec` makes the JVM PID 1, so
   `docker stop` (SIGTERM) reaches it and Ktor's shutdown hooks run.
 - **Exactly one server instance** per database. The job poller and the Telegram auto-reply bot (long
@@ -326,6 +330,23 @@ curl -s localhost:8080/health/ready
 
 yt-dlp is not on `PATH`: the server downloads it to `/app/bin/yt-dlp` at start (`YtDlpBootstrap`) and
 updates it through `POST /api/v1/system/yt-dlp/update` (or the Settings screen).
+
+The verbose header shows whether YouTube support is complete: `JS runtimes: deno-…`,
+`Plugin directories: /etc/yt-dlp/plugins/bgutil-ytdlp-pot-provider.zip/…` and
+`PO Token Providers: bgutil:http-…`. The server adds
+`--extractor-args youtubepot-bgutilhttp:base_url=$BGUTIL_HTTP_ENDPOINT` itself; by hand:
+
+```bash
+docker compose exec server sh -c '/app/bin/yt-dlp -v --simulate \
+  --extractor-args "youtubepot-bgutilhttp:base_url=$BGUTIL_HTTP_ENDPOINT" \
+  "https://youtube.com/watch?v=dQw4w9WgXcQ"' 2>&1 | grep -E "JS runtimes|Plugin|PO Token|ERROR"
+```
+
+"Sign in to confirm you're not a bot" with deno and PO tokens in place is about the IP (datacenter /
+VPN exit): pass cookies of a separate account, exported as
+[the yt-dlp wiki](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies) describes.
+A forced `youtubePlayerClient` / `player_client` in `extractorArgs` that yt-dlp has removed (e.g.
+`tv_embedded`) is skipped with "Skipping unsupported client" — leave the client empty (yt-dlp default).
 
 ```bash
 docker compose exec server /app/bin/yt-dlp --version

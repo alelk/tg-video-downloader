@@ -50,6 +50,17 @@ class YtDlpRunnerTest :
             ).formatSelector shouldBe "video+en"
         }
 
+        test("bgutil base_url goes in its own --extractor-args, apart from the youtube ones") {
+            val settings = mockk<SystemSettingsHolder>()
+            every { settings.ytDlpConfig } returns YtDlpConfig(youtubePlayerClient = "mweb")
+            YtDlpRunner(settings, poTokenProviderUrl = "http://bgutil:4416/").extractorArgsValues() shouldBe listOf(
+                "youtube:player_client=mweb",
+                "youtubepot-bgutilhttp:base_url=http://bgutil:4416",
+            )
+            YtDlpRunner(settings, poTokenProviderUrl = " ").extractorArgsValues() shouldBe
+                listOf("youtube:player_client=mweb")
+        }
+
         test("resolveBestFormatId respects resolution cap") {
             val formats = listOf(
                 VideoInfo.Format("1", "mp4", height = 2160, vcodec = "vp9", acodec = "none"),

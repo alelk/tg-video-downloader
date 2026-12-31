@@ -254,7 +254,8 @@ inline config, or both):
 
 Read by the loader itself: `APP_CONFIG` (external file, default `/app/config/application.yaml`) and
 `APP_PROFILE` (classpath profile file, default `local`). `BGUTIL_HTTP_ENDPOINT` is not a config key:
-the bgutil yt-dlp plugin in the server image reads it from the process environment.
+`YtDlpRunner` reads it from the process environment and passes it to yt-dlp as
+`--extractor-args youtubepot-bgutilhttp:base_url=<value>` (the plugin itself does not read the variable).
 
 Any other key can be set with the double-underscore form (§4), e.g. `DB__URL`, `DB__USER`,
 `DB__PASSWORD`, `SERVER__PORT`, `PROXY__PASSWORD`. Names such as `DB_URL`, `DB_PASSWORD`,

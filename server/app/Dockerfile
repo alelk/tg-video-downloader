@@ -6,6 +6,17 @@
 
 ARG GPU_VARIANT=base
 
+# JavaScript runtime yt-dlp needs for YouTube (EJS: https://github.com/yt-dlp/yt-dlp/wiki/EJS).
+# deno is the only runtime yt-dlp enables by default; the standalone yt-dlp binary bundles the EJS
+# scripts, so nothing else is needed. Without it YouTube extraction is degraded or fails.
+ARG DENO_VERSION=2.9.9
+# bgutil PO-token plugin (release zip + its sha256) — keep in step with the bgutil server image in
+# docker-compose.yaml.
+ARG BGUTIL_VERSION=2.0.2
+ARG BGUTIL_SHA256=a26b980bf6d8e8400d8f21445daa4d8381bf6183d20f0be309391f86b31e27ef
+
+FROM denoland/deno:bin-${DENO_VERSION} AS deno
+
 # ---- Stage 1: Build ----
 # linux/amd64 — фиксируем платформу builder-стадии, чтобы Node.js (скачиваемый
 # Kotlin/JS плагином для KMP-модулей) корректно запускался на ARM64-хостах.
@@ -65,10 +76,14 @@ LABEL org.opencontainers.image.source="https://github.com/alelk/tg-video-downloa
 LABEL org.opencontainers.image.description="TG Video Downloader — Ktor HTTP Server"
 LABEL org.opencontainers.image.licenses="MIT"
 
-# ffmpeg + python3 (python3 is needed to install yt-dlp plugins)
+# ffmpeg (yt-dlp merges/post-processes with it; also used directly by FfmpegRunner)
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends ffmpeg python3-pip && \
+    apt-get install -y --no-install-recommends ffmpeg && \
     rm -rf /var/lib/apt/lists/*
+
+COPY --from=deno /deno /usr/local/bin/deno
+# A writable cache dir for any user; no update-check requests at runtime.
+ENV DENO_DIR=/tmp/deno DENO_NO_UPDATE_CHECK=1
 
 # Non-root user (with -m to ensure home dir /home/appuser is created)
 RUN groupadd -g 1001 appgroup && \
@@ -83,14 +98,17 @@ COPY --from=builder /build/server/app/build/libs/tgvd-server.jar ./app.jar
 RUN mkdir -p /data/media /data/temp /app/bin && \
     chown -R appuser:appgroup /app /data
 
-# ── yt-dlp plugin: bgutil PO-token provider (YouTube 4K / no-cookie support) ──
-# Installs the plugin into the yt-dlp plugin search path for appuser.
-# The plugin talks to the bgutil HTTP server (configured via BGUTIL_HTTP_ENDPOINT).
-# Server: https://github.com/brainicism/bgutil-ytdlp-pot-provider
-RUN pip3 install bgutil-ytdlp-pot-provider \
-        --target /home/appuser/.config/yt-dlp/plugins \
-        --break-system-packages && \
-    chown -R appuser:appgroup /home/appuser/.config
+# ── yt-dlp plugin: bgutil PO-token provider (https://github.com/Brainicism/bgutil-ytdlp-pot-provider) ──
+# The release zip in the system plugin dir: the standalone yt-dlp binary loads it for any user and
+# needs no Python. The plugin talks to the bgutil HTTP server; YtDlpRunner passes its URL
+# (BGUTIL_HTTP_ENDPOINT) as youtubepot-bgutilhttp:base_url.
+ARG BGUTIL_VERSION
+ARG BGUTIL_SHA256
+RUN mkdir -p /etc/yt-dlp/plugins && \
+    curl -fsSL -o /etc/yt-dlp/plugins/bgutil-ytdlp-pot-provider.zip \
+        "https://github.com/Brainicism/bgutil-ytdlp-pot-provider/releases/download/${BGUTIL_VERSION}/bgutil-ytdlp-pot-provider.zip" && \
+    echo "${BGUTIL_SHA256}  /etc/yt-dlp/plugins/bgutil-ytdlp-pot-provider.zip" | sha256sum -c - && \
+    chmod 644 /etc/yt-dlp/plugins/bgutil-ytdlp-pot-provider.zip
 
 USER appuser
 
